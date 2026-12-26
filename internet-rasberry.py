@@ -1,14 +1,15 @@
+import html
 import json
+import os
 import random
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ADMIN_PASSWORD = "admin123"
-PORT = 8080
+ADMIN_PASSWORD = os.environ.get("MININET_ADMIN_PASS", "admin123")
+PORT = int(os.environ.get("MININET_PORT", "8080"))  # Mets 80 si tu gères CAP_NET_BIND_SERVICE / root
 
-# État partagé en mémoire (verrouillé pour le multi-thread)
 lock = threading.Lock()
 state = {
     "frozen": False,
@@ -23,17 +24,16 @@ state = {
 
 
 def market_loop():
-  """Fait varier légèrement les cours toutes les secondes si non gelé."""
-  while True:
-    time.sleep(1.0)
-    with lock:
-      if not state["frozen"]:
-        for data in state["stocks"].values():
-          delta = random.uniform(-1.5, 1.5)
-          data["price"] = max(0.01, round(data["price"] + delta, 2))
-          data["history"].append(data["price"])
-          if len(data["history"]) > 40:
-            data["history"].pop(0)
+    while True:
+        time.sleep(1.0)
+        with lock:
+            if not state["frozen"]:
+                for data in state["stocks"].values():
+                    delta = random.uniform(-1.5, 1.5)
+                    data["price"] = max(0.01, round(data["price"] + delta, 2))
+                    data["history"].append(data["price"])
+                    if len(data["history"]) > 40:
+                        data["history"].pop(0)
 
 
 HTML_INDEX = """<!DOCTYPE html>
@@ -42,13 +42,13 @@ HTML_INDEX = """<!DOCTYPE html>
 <meta charset="utf-8">
 <title>MiniNet Search</title>
 <style>
-  body { background:#0b0f14; color:#e6edf3; font-family:monospace; display:flex; flex-direction:column; align-items:center; justify-content:center; height:100vh; margin:0; }
+  body { background:#0b0f14; color:#e6edf3; font-family:monospace; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100vh; margin:0; padding:16px; box-sizing:border-box; }
   h1 { color:#00ff88; letter-spacing:3px; font-size:2.5rem; margin-bottom:20px; }
-  form { display:flex; gap:10px; width:90%; max-width:500px; }
+  form { display:flex; gap:10px; width:100%; max-width:500px; }
   input { flex:1; padding:12px 16px; border-radius:8px; border:1px solid #00ff88; background:#111821; color:#fff; font-family:monospace; font-size:1rem; }
   button { padding:12px 20px; border-radius:8px; border:none; background:#00ff88; color:#000; font-weight:bold; cursor:pointer; font-family:monospace; }
   .hint { margin-top:16px; color:#6e7681; font-size:0.85rem; }
-  .res { margin-top:25px; max-width:500px; width:90%; background:#111821; padding:15px; border-radius:8px; border:1px solid #22303c; }
+  .res { margin-top:25px; max-width:500px; width:100%; background:#111821; padding:15px; border-radius:8px; border:1px solid #22303c; }
   a { color:#00ff88; }
 </style>
 </head>
@@ -58,7 +58,7 @@ HTML_INDEX = """<!DOCTYPE html>
     <input type="text" name="q" placeholder="Rechercher sur le mini-internet (ex: bourse)..." autofocus value="__QUERY__">
     <button type="submit">GO</button>
   </form>
-  <div class="hint">Astuce : essaie de chercher <b>bourse</b> • <a href="/admin">Admin</a></div>
+  <div class="hint">Astuce : cherche <b>bourse</b> • <a href="/admin">Admin</a></div>
   __RESULTS__
 </body>
 </html>"""
@@ -86,8 +86,8 @@ HTML_BOURSE = """<!DOCTYPE html>
 </head>
 <body>
   <div class="top">
-    <h1>📈 BOURSE LIVE</h1>
-    <a href="/">← Retour recherche</a>
+    <h1>BOURSE LIVE</h1>
+    <a href="/">Retour recherche</a>
   </div>
   <div id="alert"></div>
   <div class="grid" id="grid"></div>
@@ -124,7 +124,7 @@ async function refresh() {
     document.body.classList.toggle('flipped', !!data.troll_flip);
     if (data.alert) {
       alertBox.style.display = 'block';
-      alertBox.textContent = '🚨 ' + data.alert;
+      alertBox.textContent = 'ALERTE : ' + data.alert;
     } else {
       alertBox.style.display = 'none';
     }
@@ -168,8 +168,8 @@ HTML_ADMIN = """<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <h1>🎛️ PANEL ADMIN / TROLL</h1>
-  <p><a href="/bourse" target="_blank">Ouvrir la bourse →</a> | <a href="/">Recherche</a></p>
+  <h1>PANEL ADMIN / TROLL</h1>
+  <p><a href="/bourse" target="_blank">Ouvrir la bourse</a> | <a href="/">Recherche</a></p>
 
   <div class="box">
     <h3>Mot de passe</h3>
@@ -219,92 +219,94 @@ async function send(payload) {
 
 
 class Handler(BaseHTTPRequestHandler):
-
-  def _send(self, code, content, ctype="text/html; charset=utf-8"):
-    data = content.encode("utf-8")
-    self.send_response(code)
-    self.send_header("Content-Type", ctype)
-    self.send_header("Content-Length", str(len(data)))
-    self.end_headers()
-    self.wfile.write(data)
-
-  def do_GET(self):
-    parsed = urllib.parse.urlparse(self.path)
-    path = parsed.path
-    qs = urllib.parse.parse_qs(parsed.query)
-
-    if path == "/":
-      q = qs.get("q", [""])[0].strip()
-      ql = q.lower()
-      if any(w in ql for w in ["bourse", "action", "cac", "crypto"]):
-        self.send_response(302)
-        self.send_header("Location", "/bourse")
+    def _send(self, code, content, ctype="text/html; charset=utf-8"):
+        data = content.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        return
-      results = ""
-      if q:
-        results = (
-            f'<div class="res"><b>Résultats pour « {q} » :</b><br><br>• Aucune'
-            " preuve scientifique trouvée.<br>• Essaie plutôt de chercher"
-            ' <a href="/bourse">bourse</a>.</div>'
-        )
-      page = HTML_INDEX.replace("__QUERY__", q).replace("__RESULTS__", results)
-      self._send(200, page)
+        self.wfile.write(data)
 
-    elif path == "/bourse":
-      self._send(200, HTML_BOURSE)
+    def do_GET(self):
+        host = self.headers.get("Host", "").split(":")[0].lower()
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
 
-    elif path == "/admin":
-      self._send(200, HTML_ADMIN)
+        if path == "/" and host in ("bourse.local", "banque.local"):
+            self._send(200, HTML_BOURSE)
+            return
 
-    elif path == "/api/state":
-      with lock:
-        payload = json.dumps(state)
-      self._send(200, payload, "application/json")
+        if path == "/":
+            q = qs.get("q", [""])[0].strip()
+            ql = q.lower()
+            if any(w in ql for w in ["bourse", "action", "cac", "crypto"]):
+                self.send_response(302)
+                self.send_header("Location", "/bourse")
+                self.end_headers()
+                return
+            results = ""
+            if q:
+                q_esc = html.escape(q)
+                results = (
+                    f'<div class="res"><b>Résultats pour « {q_esc} » :</b><br><br>'
+                    f'• Aucune preuve scientifique trouvée.<br>'
+                    f'• Essaie plutôt de chercher <a href="/bourse">bourse</a>.</div>'
+                )
+            page = HTML_INDEX.replace("__QUERY__", html.escape(q)).replace("__RESULTS__", results)
+            self._send(200, page)
 
-    else:
-      self._send(404, "<h1>404 - Perdu sur le mini-internet</h1>")
+        elif path == "/bourse":
+            self._send(200, HTML_BOURSE)
 
-  def do_POST(self):
-    if self.path != "/api/admin":
-      self._send(404, "Not found")
-      return
-    length = int(self.headers.get("Content-Length", 0))
-    body = json.loads(self.rfile.read(length).decode("utf-8"))
-    if body.get("password") != ADMIN_PASSWORD:
-      self._send(403, '{"error":"forbidden"}', "application/json")
-      return
+        elif path == "/admin":
+            self._send(200, HTML_ADMIN)
 
-    action = body.get("action")
-    with lock:
-      if action == "mult" and body.get("symbol") in state["stocks"]:
-        s = state["stocks"][body["symbol"]]
-        s["price"] = max(
-            0.01, round(s["price"] * float(body.get("factor", 1)), 2)
-        )
-        s["history"].append(s["price"])
-      elif action == "set" and body.get("symbol") in state["stocks"]:
-        val = body.get("price")
-        if val is not None and val == val:  # ignore NaN
-          s = state["stocks"][body["symbol"]]
-          s["price"] = max(0.01, round(float(val), 2))
-          s["history"].append(s["price"])
-      elif action == "toggle_freeze":
-        state["frozen"] = not state["frozen"]
-      elif action == "toggle_flip":
-        state["troll_flip"] = not state["troll_flip"]
-      elif action == "alert":
-        state["alert"] = str(body.get("msg", ""))[:120]
+        elif path == "/api/state":
+            with lock:
+                payload = json.dumps(state)
+            self._send(200, payload, "application/json")
 
-    self._send(200, '{"ok":true}', "application/json")
+        else:
+            self._send(404, "<h1>404 - Perdu sur le mini-internet</h1>")
 
-  def log_message(self, format, *args):
-    pass  # garde le terminal propre
+    def do_POST(self):
+        if self.path != "/api/admin":
+            self._send(404, "Not found")
+            return
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length).decode("utf-8"))
+        if body.get("password") != ADMIN_PASSWORD:
+            self._send(403, '{"error":"forbidden"}', "application/json")
+            return
+
+        action = body.get("action")
+        with lock:
+            if action == "mult" and body.get("symbol") in state["stocks"]:
+                s = state["stocks"][body["symbol"]]
+                s["price"] = max(0.01, round(s["price"] * float(body.get("factor", 1)), 2))
+                s["history"].append(s["price"])
+            elif action == "set" and body.get("symbol") in state["stocks"]:
+                val = body.get("price")
+                if val is not None and val == val:
+                    s = state["stocks"][body["symbol"]]
+                    s["price"] = max(0.01, round(float(val), 2))
+                    s["history"].append(s["price"])
+            elif action == "toggle_freeze":
+                state["frozen"] = not state["frozen"]
+            elif action == "toggle_flip":
+                state["troll_flip"] = not state["troll_flip"]
+            elif action == "alert":
+                state["alert"] = str(body.get("msg", ""))[:120]
+
+        self._send(200, '{"ok":true}', "application/json")
+
+    def log_message(self, format, *args):
+        pass
 
 
 if __name__ == "__main__":
-  t = threading.Thread(target=market_loop, daemon=True)
-  t.start()
-  print(f"Mini-Internet lancé sur http://0.0.0.0:{PORT}")
-  print(f"Admin : http://<ip-du-pi>:{PORT}/admin  (mdp: {ADMIN_PASSWORD})")
-  ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    threading.Thread(target=market_loop, daemon=True).start()
+    print(f"Mini-Internet lancé sur http://0.0.0.0:{PORT}")
+    print(f"Admin : http://<ip-du-pi>:{PORT}/admin")
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
